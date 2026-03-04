@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Task Board</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 600px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #333;
+      background: #fafafa;
+    }
+
+    h1 { margin-bottom: 1.5rem; }
+
+    /* Form */
+    #task-form {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    #task-form input[type="text"] {
+      flex: 1;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 1rem;
+    }
+
+    #task-form select {
+      padding: 0.5rem;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 1rem;
+    }
+
+    #task-form button {
+      padding: 0.5rem 1rem;
+      background: #3498db;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+
+    #task-form button:hover { background: #2980b9; }
+
+    /* Error banner */
+    #error-banner {
+      padding: 0.75rem 1rem;
+      margin-bottom: 1rem;
+      background: #fdecea;
+      border: 1px solid #e74c3c;
+      border-radius: 4px;
+      color: #c0392b;
+    }
+
+    /* Task list */
+    #task-list {
+      list-style: none;
+    }
+
+    #task-list li {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.75rem;
+      border: 1px solid #e0e0e0;
+      border-radius: 4px;
+      margin-bottom: 0.5rem;
+      background: #fff;
+    }
+
+    #task-list li.completed {
+      opacity: 0.55;
+    }
+
+    #task-list li.completed .task-title {
+      text-decoration: line-through;
+    }
+
+    /* Priority badges */
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 3px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #fff;
+      text-transform: uppercase;
+    }
+
+    .badge-high   { background: #e74c3c; }
+    .badge-medium { background: #f39c12; }
+    .badge-low    { background: #27ae60; }
+
+    .task-title {
+      flex: 1;
+      word-break: break-word;
+    }
+
+    /* Action buttons */
+    .btn-done, .btn-delete {
+      padding: 0.25rem 0.6rem;
+      border: none;
+      border-radius: 3px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    .btn-done {
+      background: #27ae60;
+      color: #fff;
+    }
+
+    .btn-done:hover { background: #219a52; }
+
+    .btn-delete {
+      background: #e74c3c;
+      color: #fff;
+    }
+
+    .btn-delete:hover { background: #c0392b; }
+
+    /* Empty state */
+    #empty-state {
+      text-align: center;
+      color: #999;
+      padding: 2rem 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>Task Board</h1>
+
+  <form id="task-form">
+    <input type="text" id="task-title" placeholder="New task..." required maxlength="200">
+    <select id="task-priority">
+      <option value="low">Low</option>
+      <option value="medium" selected>Medium</option>
+      <option value="high">High</option>
+    </select>
+    <button type="submit">Add</button>
+  </form>
+
+  <div id="error-banner" hidden></div>
+
+  <ul id="task-list"></ul>
+  <p id="empty-state" hidden>No tasks yet. Add one above!</p>
+
+  <script>
+    const API = "http://localhost:8000";
+
+    const taskList = document.getElementById("task-list");
+    const emptyState = document.getElementById("empty-state");
+    const errorBanner = document.getElementById("error-banner");
+    const form = document.getElementById("task-form");
+    const titleInput = document.getElementById("task-title");
+    const prioritySelect = document.getElementById("task-priority");
+
+    // --- API layer ---
+
+    async function fetchTasks() {
+      const res = await fetch(`${API}/tasks`);
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed to fetch tasks");
+      return res.json();
+    }
+
+    async function createTask(title, priority) {
+      const res = await fetch(`${API}/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, priority }),
+      });
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed to create task");
+      return res.json();
+    }
+
+    async function completeTask(id) {
+      const res = await fetch(`${API}/tasks/${id}/complete`, { method: "PATCH" });
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed to complete task");
+      return res.json();
+    }
+
+    async function deleteTask(id) {
+      const res = await fetch(`${API}/tasks/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed to delete task");
+    }
+
+    // --- Rendering ---
+
+    function renderTasks(tasks) {
+      taskList.innerHTML = "";
+
+      if (tasks.length === 0) {
+        emptyState.hidden = false;
+        return;
+      }
+
+      emptyState.hidden = true;
+
+      for (const task of tasks) {
+        const li = document.createElement("li");
+        if (task.completed) li.classList.add("completed");
+
+        const badge = document.createElement("span");
+        badge.classList.add("badge", `badge-${task.priority}`);
+        badge.textContent = task.priority;
+
+        const title = document.createElement("span");
+        title.classList.add("task-title");
+        title.textContent = task.title;
+
+        li.appendChild(badge);
+        li.appendChild(title);
+
+        if (!task.completed) {
+          const doneBtn = document.createElement("button");
+          doneBtn.classList.add("btn-done");
+          doneBtn.textContent = "Done";
+          doneBtn.addEventListener("click", () => handleComplete(task.id));
+          li.appendChild(doneBtn);
+        }
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.classList.add("btn-delete");
+        deleteBtn.textContent = "Delete";
+        deleteBtn.addEventListener("click", () => handleDelete(task.id));
+        li.appendChild(deleteBtn);
+
+        taskList.appendChild(li);
+      }
+    }
+
+    // --- Error handling ---
+
+    function showError(msg) {
+      errorBanner.textContent = msg;
+      errorBanner.hidden = false;
+    }
+
+    function clearError() {
+      errorBanner.hidden = true;
+    }
+
+    // --- Event handlers ---
+
+    async function loadAndRender() {
+      try {
+        const tasks = await fetchTasks();
+        clearError();
+        renderTasks(tasks);
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = titleInput.value.trim();
+      if (!title) return;
+
+      try {
+        await createTask(title, prioritySelect.value);
+        titleInput.value = "";
+        clearError();
+        await loadAndRender();
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    async function handleComplete(id) {
+      try {
+        await completeTask(id);
+        clearError();
+        await loadAndRender();
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    async function handleDelete(id) {
+      try {
+        await deleteTask(id);
+        clearError();
+        await loadAndRender();
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    // --- Init ---
+    loadAndRender();
+  </script>
+</body>
+</html>
